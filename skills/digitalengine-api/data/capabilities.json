@@ -1,0 +1,899 @@
+{
+  "version": "2026-12-22",
+  "runninghub": {
+    "allowed_endpoints": [
+      "/rhart-image-g-2-official/image-to-image",
+      "/rhart-video-v3.1-fast-official/image-to-video",
+      "/minimax/hailuo-h3/image-to-video",
+      "/minimax/hailuo-h3/multimodal-to-video",
+      "/rhart-audio/suno-v5.5/single",
+      "/rhart-audio/suno-v5.5/custom",
+      "/mureka-ai/mureka-v9/generate-song",
+      "/mureka-ai/mureka-v9/generate-bgm",
+      "/rhart-image-g-2-official/text-to-image",
+      "/rhart-video-v3.1-fast-official/text-to-video",
+      "/minimax/hailuo-h3/text-to-video"
+    ],
+    "endpoints": [
+      {
+        "endpoint": "rhart-image-g-2-official/image-to-image",
+        "name_cn": "全能图片G-2-图生图-官方稳定版",
+        "name_en": "gpt-image-2/image-to-image-official-stable",
+        "task": "image-to-image",
+        "output_type": "image",
+        "category": "RunningHub/RHArt Image",
+        "popularity": 99,
+        "tags": [
+          "official"
+        ],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "将这个客厅彻底改造为“植物园温室”风格。把原有的沙发替换成复古的绿色天鹅绒材质，墙面变成做旧的红砖墙。整个房间内挂满茂盛的热带藤蔓植物，阳光透过巨大的玻璃穹顶洒在地毯上。保持房间原本的物理空间大小、门窗位置以及家具的摆放结构完全不变。",
+            "maxLength": 20000
+          },
+          {
+            "key": "imageUrls",
+            "type": "IMAGE",
+            "required": true,
+            "multiple": true,
+            "maxCount": 10,
+            "maxSizeMB": 50
+          },
+          {
+            "key": "aspectRatio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "empty",
+              "1:1",
+              "1:2",
+              "2:1",
+              "1:3",
+              "3:1",
+              "2:3",
+              "3:2",
+              "3:4",
+              "4:3",
+              "4:5",
+              "5:4",
+              "9:16",
+              "21:9",
+              "9:21",
+              "16:9"
+            ],
+            "default": "empty"
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "default": "2k"
+          },
+          {
+            "key": "quality",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "medium"
+          }
+        ]
+      },
+      {
+        "endpoint": "rhart-video-v3.1-fast-official/image-to-video",
+        "name_cn": "全能视频V3.1-fast-图生视频-官方稳定版",
+        "name_en": "google/veo3.1-fast/image-to-video-official-stable",
+        "task": "image-to-video",
+        "output_type": "video",
+        "category": "RunningHub/RHArt Video",
+        "popularity": 17,
+        "tags": [
+          "official",
+          "fast"
+        ],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "侦探抬起头，雨水从他的帽檐滴落。他带着严肃的表情直视镜头说道：“嫌疑人往这边走了。” 背景中的煤气灯在风中闪烁。音频：大雨声，远处的马车轮声，以及他低沉沙哑的嗓音。",
+            "maxLength": 8000
+          },
+          {
+            "key": "imageUrl",
+            "type": "IMAGE",
+            "required": true,
+            "maxSizeMB": 10
+          },
+          {
+            "key": "lastImageUrl",
+            "type": "IMAGE",
+            "required": false,
+            "maxSizeMB": 10
+          },
+          {
+            "key": "negativePrompt",
+            "type": "STRING",
+            "required": false
+          },
+          {
+            "key": "seed",
+            "type": "INT",
+            "required": false
+          },
+          {
+            "key": "aspectRatio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "16:9",
+              "9:16"
+            ],
+            "default": "9:16"
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          {
+            "key": "duration",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "4",
+              "6",
+              "8"
+            ],
+            "default": "8"
+          },
+          {
+            "key": "generateAudio",
+            "type": "BOOLEAN",
+            "required": true,
+            "default": false
+          }
+        ]
+      },
+      {
+        "endpoint": "minimax/hailuo-h3/image-to-video",
+        "name_cn": "MiniMax-H3 图生视频（首尾帧）",
+        "name_en": "MiniMax-H3 Image-to-Video (first/last frame)",
+        "task": "image-to-video",
+        "output_type": "video",
+        "category": "RunningHub/MiniMax",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "让画面自然运动起来。",
+            "maxLength": 20480
+          },
+          {
+            "key": "firstFrameUrl",
+            "type": "IMAGE",
+            "required": false,
+            "maxSizeMB": 30
+          },
+          {
+            "key": "lastFrameUrl",
+            "type": "IMAGE",
+            "required": false,
+            "maxSizeMB": 30
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "2K",
+              "768P"
+            ],
+            "default": "2K"
+          },
+          {
+            "key": "duration",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "5",
+              "6",
+              "7",
+              "8",
+              "9",
+              "10",
+              "11",
+              "12",
+              "13",
+              "14",
+              "15"
+            ],
+            "default": "5"
+          },
+          {
+            "key": "aigc_watermark",
+            "type": "BOOLEAN",
+            "required": false,
+            "default": false
+          }
+        ]
+      },
+      {
+        "endpoint": "minimax/hailuo-h3/multimodal-to-video",
+        "name_cn": "MiniMax-H3 多模态参考生视频",
+        "name_en": "MiniMax-H3 Multimodal Reference-to-Video",
+        "task": "multimodal-video",
+        "output_type": "video",
+        "category": "RunningHub/MiniMax",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "参考所附素材生成一段自然连贯的视频。",
+            "maxLength": 20480
+          },
+          {
+            "key": "imageUrls",
+            "type": "IMAGE",
+            "required": false,
+            "multiple": true,
+            "maxCount": 9,
+            "maxSizeMB": 30
+          },
+          {
+            "key": "videoUrls",
+            "type": "VIDEO",
+            "required": false,
+            "multiple": true,
+            "maxCount": 3,
+            "maxSizeMB": 50
+          },
+          {
+            "key": "audioUrls",
+            "type": "AUDIO",
+            "required": false,
+            "multiple": true,
+            "maxCount": 3,
+            "maxSizeMB": 15
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "2K",
+              "768P"
+            ],
+            "default": "2K"
+          },
+          {
+            "key": "duration",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "5",
+              "6",
+              "7",
+              "8",
+              "9",
+              "10",
+              "11",
+              "12",
+              "13",
+              "14",
+              "15"
+            ],
+            "default": "5"
+          },
+          {
+            "key": "ratio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "adaptive",
+              "21:9",
+              "16:9",
+              "4:3",
+              "1:1",
+              "3:4",
+              "9:16"
+            ],
+            "default": "adaptive"
+          },
+          {
+            "key": "aigc_watermark",
+            "type": "BOOLEAN",
+            "required": false,
+            "default": false
+          }
+        ]
+      },
+      {
+        "endpoint": "rhart-audio/suno-v5.5/single",
+        "name_cn": "suno-single-v5.5",
+        "name_en": "suno-single-v5.5",
+        "task": "music-generation",
+        "output_type": "audio",
+        "category": "RunningHub/RHArt Audio",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "title",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 80
+          },
+          {
+            "key": "description",
+            "type": "STRING",
+            "required": true,
+            "default": "中国古典，琵琶+古琴，宁静，慢速，纯音乐",
+            "maxLength": 400
+          },
+          {
+            "key": "make_instrumental",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "false",
+              "true"
+            ],
+            "default": "false"
+          }
+        ]
+      },
+      {
+        "endpoint": "rhart-audio/suno-v5.5/custom",
+        "name_cn": "suno-custom-v5.5",
+        "name_en": "suno-custom-v5.5",
+        "task": "music-generation",
+        "output_type": "audio",
+        "category": "RunningHub/RHArt Audio",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "title",
+            "type": "STRING",
+            "required": true,
+            "default": "心字香",
+            "maxLength": 80
+          },
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "[Intro] 你记得我吗 不想听这些  [Verse] 红灯是桃花 桃花飘飘 白马披铁甲 铁甲销销 你放下我吧 听说你放下我了 再也不爱了吗  [Pre-Chorus] 心字香 熄了两行 多漂亮 多绝望  [Chorus] 我问佛前菩萨 他说忘了 爱得又怎样 都是命吧 如果能有下辈子 我们在一起",
+            "maxLength": 5000
+          },
+          {
+            "key": "tags",
+            "type": "STRING",
+            "required": true,
+            "default": "流行,民谣,旋律,电影感,女声",
+            "maxLength": 1000
+          }
+        ]
+      },
+      {
+        "endpoint": "mureka-ai/mureka-v9/generate-song",
+        "name_cn": "Mureka-v9 歌曲生成",
+        "name_en": "mureka-v9/generate-song",
+        "task": "music-generation",
+        "output_type": "string",
+        "category": "RunningHub/Mureka",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "lyrics",
+            "type": "STRING",
+            "required": true,
+            "default": " [主歌] 你说要离开这熟悉的街 留下一串串欢笑和泪水 我们曾一起走过黄昏和黎明 现在只剩风声和月光  [副歌] 但请不要忧伤 因为离别后是新的希望 就像彩虹在风雨后 我们依然紧紧相拥  [主歌] 你说要去远方追逐梦想 但我不会让你孤单彷徨 我会在每个夜晚点亮灯光 等你回来分享每一个梦想  [副歌] 但请不要忧伤 因为离别后是新的希望 就像夜空中的星星 指引你走向未来的方向  [桥段] 即使世界变得不一样 心中的笑容永远闪亮 让我们勇敢地向前走 直到再次相遇的那一天  [副歌] 但请不要忧伤 因为离别后是新的希望 就像彩虹在风雨后 我们依然紧紧相拥  [副歌] 但请不要忧伤 因为离别后是新的希望 就像夜空中的星星 指引你走向未来的方向",
+            "maxLength": 3000
+          },
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": false,
+            "default": "舒缓温柔旋律，简约编曲，温暖氛围感，清澈干净曲风",
+            "maxLength": 1024
+          },
+          {
+            "key": "n",
+            "type": "INT",
+            "required": true,
+            "default": 2,
+            "min": 1,
+            "max": 3
+          },
+          {
+            "key": "referenceId",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 64
+          },
+          {
+            "key": "vocalId",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 64
+          },
+          {
+            "key": "melodyId",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 64
+          },
+          {
+            "key": "stream",
+            "type": "BOOLEAN",
+            "required": false,
+            "default": false
+          }
+        ]
+      },
+      {
+        "endpoint": "mureka-ai/mureka-v9/generate-bgm",
+        "name_cn": "Mureka-v9 伴奏生成",
+        "name_en": "mureka-v9/generate-bgm",
+        "task": "music-generation",
+        "output_type": "string",
+        "category": "RunningHub/Mureka",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": false,
+            "default": "纯音乐，现代流行伤感风，BPM 75，Am 小调，钢琴分解和弦 + 大提琴 + 弦乐铺底 + 轻微鼓点，氛围感拉满、孤独深情，编曲完整，无人声无哼唱，高音质立体声，干净消音伴奏",
+            "maxLength": 1024
+          },
+          {
+            "key": "n",
+            "type": "INT",
+            "required": true,
+            "default": 2,
+            "min": 1,
+            "max": 3
+          },
+          {
+            "key": "instrumentalId",
+            "type": "STRING",
+            "required": false,
+            "maxLength": 64
+          },
+          {
+            "key": "stream",
+            "type": "BOOLEAN",
+            "required": false,
+            "default": false
+          }
+        ]
+      },
+      {
+        "endpoint": "rhart-image-g-2-official/text-to-image",
+        "name_cn": "全能图片G-2-文生图-官方稳定版",
+        "name_en": "gpt-image-2/text-to-image-official-stable",
+        "task": "text-to-image",
+        "output_type": "image",
+        "category": "RunningHub/RHArt Image",
+        "popularity": 99,
+        "tags": [
+          "official"
+        ],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "一张高端商业摄影海报。画面正中央是一个采用极简设计的白色磨砂质感智能音箱。音箱放置在浅灰色的水磨石台面上。背景是纯净的低饱和度米色墙面，一束柔和的自然光从斜上方 45 度角打下，在台面上留下清晰但边缘柔和的斜长阴影。整体画面干净、通透，具有极简主义的高级感，右侧留有大量负空间（空白）。",
+            "maxLength": 20000
+          },
+          {
+            "key": "aspectRatio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "1:1",
+              "1:2",
+              "2:1",
+              "1:3",
+              "3:1",
+              "2:3",
+              "3:2",
+              "3:4",
+              "4:3",
+              "4:5",
+              "5:4",
+              "9:16",
+              "21:9",
+              "9:21",
+              "16:9"
+            ],
+            "default": "16:9"
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "1k",
+              "2k",
+              "4k"
+            ],
+            "default": "2k"
+          },
+          {
+            "key": "quality",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "medium"
+          }
+        ]
+      },
+      {
+        "endpoint": "rhart-video-v3.1-fast-official/text-to-video",
+        "name_cn": "全能视频V3.1-fast-文生视频-官方稳定版",
+        "name_en": "google/veo3.1-fast/text-to-video-official-stable",
+        "task": "text-to-video",
+        "output_type": "video",
+        "category": "RunningHub/RHArt Video",
+        "popularity": 15,
+        "tags": [
+          "official",
+          "fast"
+        ],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "一位粗犷的探险家身处雪山洞穴中。他直视镜头，微微颤抖，说道：“我们找到了入口。” 光线昏暗，仅由一支闪烁的火把照亮。音频：洞外呼啸的风声，火把燃烧的噼啪声，以及他在洞穴中带有轻微回音的说话声。",
+            "maxLength": 8000
+          },
+          {
+            "key": "aspectRatio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "16:9",
+              "9:16"
+            ],
+            "default": "9:16"
+          },
+          {
+            "key": "duration",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "4",
+              "6",
+              "8"
+            ],
+            "default": "8"
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "720p",
+              "1080p",
+              "4k"
+            ],
+            "default": "720p"
+          },
+          {
+            "key": "generateAudio",
+            "type": "BOOLEAN",
+            "required": true,
+            "default": true
+          },
+          {
+            "key": "negativePrompt",
+            "type": "STRING",
+            "required": false
+          },
+          {
+            "key": "seed",
+            "type": "INT",
+            "required": false
+          }
+        ]
+      },
+      {
+        "endpoint": "minimax/hailuo-h3/text-to-video",
+        "name_cn": "MiniMax-H3 文生视频",
+        "name_en": "MiniMax-H3 Text-to-Video",
+        "task": "text-to-video",
+        "output_type": "video",
+        "category": "RunningHub/MiniMax",
+        "popularity": 99,
+        "tags": [],
+        "params": [
+          {
+            "key": "prompt",
+            "type": "STRING",
+            "required": true,
+            "default": "冰川上骑着一匹马。",
+            "maxLength": 20480
+          },
+          {
+            "key": "resolution",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "2K",
+              "768P"
+            ],
+            "default": "2K"
+          },
+          {
+            "key": "duration",
+            "type": "LIST",
+            "required": true,
+            "options": [
+              "5",
+              "6",
+              "7",
+              "8",
+              "9",
+              "10",
+              "11",
+              "12",
+              "13",
+              "14",
+              "15"
+            ],
+            "default": "5"
+          },
+          {
+            "key": "ratio",
+            "type": "LIST",
+            "required": false,
+            "options": [
+              "21:9",
+              "16:9",
+              "4:3",
+              "1:1",
+              "3:4",
+              "9:16"
+            ],
+            "default": "16:9"
+          },
+          {
+            "key": "aigc_watermark",
+            "type": "BOOLEAN",
+            "required": false,
+            "default": false
+          }
+        ]
+      }
+    ],
+    "policy": {
+      "rhart-image-g-2-official/text-to-image": {
+        "resolution": {
+          "allow": [
+            "1k",
+            "2k"
+          ],
+          "default": "1k"
+        }
+      },
+      "rhart-image-g-2-official/image-to-image": {
+        "resolution": {
+          "allow": [
+            "1k",
+            "2k"
+          ],
+          "default": "1k"
+        }
+      },
+      "minimax/hailuo-h3/text-to-video": {
+        "resolution": {
+          "allow": [
+            "768P"
+          ],
+          "default": "768P"
+        },
+        "duration": {
+          "min": 5,
+          "max": 15,
+          "default": 5
+        }
+      },
+      "minimax/hailuo-h3/image-to-video": {
+        "resolution": {
+          "allow": [
+            "768P"
+          ],
+          "default": "768P"
+        },
+        "duration": {
+          "min": 5,
+          "max": 15,
+          "default": 5
+        }
+      },
+      "minimax/hailuo-h3/multimodal-to-video": {
+        "resolution": {
+          "allow": [
+            "768P"
+          ],
+          "default": "768P"
+        },
+        "duration": {
+          "min": 5,
+          "max": 15,
+          "default": 5
+        }
+      },
+      "rhart-video-v3.1-fast-official/text-to-video": {
+        "resolution": {
+          "allow": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        "duration": {
+          "allow": [
+            4,
+            6,
+            8
+          ],
+          "default": 4
+        }
+      },
+      "rhart-video-v3.1-fast-official/image-to-video": {
+        "resolution": {
+          "allow": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        "duration": {
+          "allow": [
+            4,
+            6,
+            8
+          ],
+          "default": 4
+        }
+      }
+    }
+  },
+  "seedance": {
+    "models": {
+      "doubao-seedance-2-0-260128": {
+        "resolution": {
+          "allow": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "480p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 15,
+          "default": 4
+        }
+      },
+      "doubao-seedance-2-0-fast-260128": {
+        "resolution": {
+          "allow": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "480p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 15,
+          "default": 4
+        }
+      },
+      "doubao-seedance-2-0-mini-260615": {
+        "resolution": {
+          "allow": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "480p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 15,
+          "default": 4
+        }
+      },
+      "doubao-seedance-2-5-260628": {
+        "resolution": {
+          "allow": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "480p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 30,
+          "default": 4
+        }
+      },
+      "doubao-seedance-2-6-261215": {
+        "resolution": {
+          "allow": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 30,
+          "default": 4
+        }
+      },
+      "default": {
+        "resolution": {
+          "allow": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "480p"
+        },
+        "duration": {
+          "min": 4,
+          "max": 30,
+          "default": 4
+        }
+      }
+    }
+  },
+  "global": {
+    "image_max_resolution": "2k",
+    "image_default_resolution": "1k",
+    "video_max_resolution": "1080p",
+    "video_default_resolution": "480p",
+    "video_duration_max": "model",
+    "video_duration_default": "model_min"
+  }
+}
