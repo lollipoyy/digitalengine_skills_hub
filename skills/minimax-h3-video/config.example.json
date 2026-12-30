@@ -1,0 +1,26 @@
+{
+  "_comment": "复制为 config.json 后按需修改。优先级：命令行 --base-url > 环境变量 > 本文件 > 内置默认值。",
+  "base_url": "https://api.minimax.cn",
+  "api_key": "",
+  "api_key_file": "",
+  "proxy": "",
+  "auth_header": "Authorization",
+  "auth_scheme": "Bearer",
+  "headers": {},
+  "quality_lock": true,
+  "allow_2k": false,
+  "default_model": "MiniMax-H3-Highspeed",
+  "default_ratio": "16:9",
+  "default_fast_mode": false,
+  "model_specs": {},
+  "http_timeout": 60,
+  "retries": 2,
+  "paths": {
+    "create": "/v2/video_generation",
+    "query": "/v2/query/video_generation/{task_id}",
+    "list": "/v2/query/video_generation",
+    "delete": "/v2/video_generation/{task_id}",
+    "context_ir": "/v2/h3_context_ir",
+    "regenerate": "/v2/video_regeneration"
+  }
+}

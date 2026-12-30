@@ -22,3 +22,5 @@ python3 {baseDir}/scripts/digitalengine.py mimo asr --file input.mp3
 ```
 
 TTS 模型：`mimo-v2.5-tts`、`mimo-v2.5-tts-voicedesign`、`mimo-v2.5-tts-voiceclone`。ASR 模型：`mimo-v2.5-asr`。当前 key 白名单不含这些模型，调用前用 `me` 确认。
+
+计费归属：`digitalengine-api`（API Router），20 积分 = 1 元；TTS 脚本会自动输出 `COST_ESTIMATE` / `COST_REPORT`（按 `/me/usage`），向用户报告时必须明确标注 API Router，不得与 `minimax-h3-video` 独立技能积分混用。

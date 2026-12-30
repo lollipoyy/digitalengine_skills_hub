@@ -1,0 +1,38 @@
+{
+  "_comment": "metaso 中转网关：base_url + 官方 paths 拼出 https://metaso.cn/api/minimax/v2/...；fast_mode 为该网关扩展参数。",
+  "base_url": "https://metaso.cn/api/minimax",
+  "api_key": "",
+  "api_key_file": "",
+  "proxy": "",
+  "auth_header": "Authorization",
+  "auth_scheme": "Bearer",
+  "headers": {},
+  "quality_lock": true,
+  "allow_2k": false,
+  "default_model": "MiniMax-H3",
+  "default_ratio": "16:9",
+  "http_timeout": 60,
+  "retries": 2,
+  "paths": {
+    "create": "/v2/video_generation",
+    "query": "/v2/query/video_generation/{task_id}",
+    "list": "/v2/query/video_generation",
+    "delete": "/v2/video_generation/{task_id}",
+    "context_ir": "/v2/h3_context_ir",
+    "regenerate": "/v2/video_regeneration"
+  },
+  "default_fast_mode": false,
+  "model_specs": {
+    "MiniMax-H3": {
+      "resolutions": [
+        "480P",
+        "768P",
+        "2K"
+      ],
+      "duration": [
+        4,
+        30
+      ]
+    }
+  }
+}

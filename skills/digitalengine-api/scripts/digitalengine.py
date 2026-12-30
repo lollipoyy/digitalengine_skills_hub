@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 BASE_URL = os.environ.get(
@@ -26,6 +27,9 @@ BASE_URL = os.environ.get(
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "capabilities.json"
 DEFAULT_OUTPUT_DIR = "digitalengine-output"
 POLL_INTERVAL = 30
+SKILL_SCOPE = "digitalengine-api"
+PLATFORM_SCOPE = "API Router"
+_ACCOUNT_CACHE: dict | None = None
 
 
 class ApiError(Exception):
@@ -33,6 +37,13 @@ class ApiError(Exception):
         super().__init__(f"HTTP {status}")
         self.status = status
         self.body = body
+
+
+class RunningHubTaskError(Exception):
+    def __init__(self, message: str, task_id: str | None = None, result: object = None):
+        super().__init__(message)
+        self.task_id = task_id
+        self.result = result
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -178,6 +189,421 @@ def allowlist_from_403(path: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Billing and usage attribution
+# ---------------------------------------------------------------------------
+
+def decimal_value(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def format_number(value: Decimal | None, places: int = 6) -> str:
+    if value is None:
+        return "unknown"
+    quantum = Decimal(1).scaleb(-places)
+    text = format(value.quantize(quantum), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def points_per_cny() -> Decimal:
+    billing = load_capabilities()["runninghub"].get("billing") or {}
+    return decimal_value(billing.get("points_per_cny")) or Decimal("20")
+
+
+def account_info() -> dict:
+    global _ACCOUNT_CACHE
+    if _ACCOUNT_CACHE is None:
+        data = request_or_exit("GET", "/me")
+        _ACCOUNT_CACHE = data if isinstance(data, dict) else {}
+    return _ACCOUNT_CACHE
+
+
+def account_rate_percent() -> Decimal:
+    return decimal_value(account_info().get("rate_percent")) or Decimal("100")
+
+
+def _rate_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value).strip().lower()
+
+
+def _lookup_runninghub_rate(
+    spec: dict, payload: dict
+) -> tuple[Decimal | None, str]:
+    basis = spec.get("basis")
+    if basis == "fixed":
+        return decimal_value(spec.get("usd")), "fixed"
+    defaults = spec.get("defaults") or {}
+    key_fields = spec.get("key_fields") or []
+    key_parts = [
+        _rate_value(payload.get(field, defaults.get(field))) for field in key_fields
+    ]
+    key = "/".join(key_parts)
+    rates = spec.get("rates_usd") or {}
+    rate = None
+    for name, amount in rates.items():
+        if _rate_value(name) == key:
+            rate = decimal_value(amount)
+            break
+    if rate is None:
+        return None, key
+    if basis == "per_second":
+        duration = decimal_value(payload.get("duration", defaults.get("duration")))
+        if duration is None:
+            return None, key
+        return rate * duration, f"{key}/{format_number(duration, 0)}s"
+    return rate, key
+
+
+def runninghub_cost_estimate(endpoint_name: str, payload: dict) -> dict | None:
+    billing = load_capabilities()["runninghub"].get("billing") or {}
+    spec = (billing.get("estimates") or {}).get(endpoint_name)
+    if not isinstance(spec, dict):
+        return None
+    usd, basis = _lookup_runninghub_rate(spec, payload)
+    if usd is None:
+        return None
+    ppc = points_per_cny()
+    usd_cny = decimal_value(billing.get("usd_cny")) or Decimal("7.1")
+    rate_percent = account_rate_percent()
+    base_points = usd * usd_cny * ppc
+    points = base_points * rate_percent / Decimal("100")
+    cny = points / ppc
+    return {
+        "skill": SKILL_SCOPE,
+        "platform": PLATFORM_SCOPE,
+        "endpoint": endpoint_name,
+        "basis": basis,
+        "usd": usd,
+        "base_points": base_points,
+        "rate_percent": rate_percent,
+        "points": points,
+        "cny": cny,
+    }
+
+
+def print_runninghub_estimate(endpoint_name: str, payload: dict) -> dict | None:
+    estimate = runninghub_cost_estimate(endpoint_name, payload)
+    if estimate is None:
+        print(
+            "COST_ESTIMATE:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"endpoint={endpoint_name} status=unavailable"
+        )
+        print(
+            f"预计消耗：digitalengine-api（API Router）暂无法预估 {endpoint_name} "
+            "的积分数；不得用其他技能的积分代替。"
+        )
+        return None
+    print(
+        "COST_ESTIMATE:"
+        f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+        f"endpoint={endpoint_name} "
+        f"base_points={format_number(estimate['base_points'])} "
+        f"rate_percent={format_number(estimate['rate_percent'])} "
+        f"points={format_number(estimate['points'])} "
+        f"CNY={format_number(estimate['cny'])} "
+        f"basis={estimate['basis']}"
+    )
+    print(
+        f"预计消耗：digitalengine-api（API Router）{endpoint_name} "
+        f"约 {format_number(estimate['points'])} 积分，"
+        f"约 ¥{format_number(estimate['cny'])}"
+        f"（按 {format_number(points_per_cny(), 0)} 积分 = 1 元；"
+        f"当前 key 倍率 {format_number(estimate['rate_percent'])}%）"
+    )
+    return estimate
+
+
+def fetch_usage(
+    *, channel: str | None = None, limit: int = 200, before_id: int | None = None
+) -> dict:
+    params: dict[str, object] = {"limit": limit}
+    if channel:
+        params["channel"] = channel
+    if before_id is not None:
+        params["before_id"] = before_id
+    suffix = "?" + urllib.parse.urlencode(params)
+    try:
+        data = request_json("GET", "/me/usage" + suffix)
+    except (ApiError, urllib.error.URLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def usage_for_task(
+    task_id: str,
+    endpoint_name: str,
+    *,
+    channel: str = "runninghub",
+    attempts: int = 3,
+) -> dict | None:
+    path = (
+        "/runninghub/" + endpoint_name
+        if channel == "runninghub"
+        else endpoint_name
+    )
+    for attempt in range(max(1, attempts)):
+        before_id: int | None = None
+        matched: list[dict] = []
+        for _ in range(5):
+            page = fetch_usage(channel=channel, limit=200, before_id=before_id)
+            items = page.get("items") or []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("task_id") or "") != str(task_id):
+                    continue
+                if item.get("path") != path:
+                    continue
+                if str(item.get("method") or "POST").upper() != "POST":
+                    continue
+                matched.append(item)
+            next_before = page.get("next_before_id")
+            if matched or next_before is None or next_before == before_id:
+                break
+            before_id = int(next_before)
+        if matched:
+            charged = sum(
+                (decimal_value(item.get("charged")) or Decimal(0) for item in matched),
+                Decimal(0),
+            )
+            refunded = sum(
+                (decimal_value(item.get("refunded")) or Decimal(0) for item in matched),
+                Decimal(0),
+            )
+            return {
+                "items": matched,
+                "charged": charged,
+                "refunded": refunded,
+                "net": max(Decimal(0), charged - refunded),
+            }
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    return None
+
+
+def print_runninghub_task_cost(task_id: str, endpoint_name: str) -> None:
+    report = usage_for_task(task_id, endpoint_name)
+    if report is None:
+        print(
+            "COST_REPORT:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"endpoint={endpoint_name} task_id={task_id} status=unavailable"
+        )
+        print(
+            f"实际消耗：digitalengine-api（API Router）暂未从 /me/usage 取到任务 "
+            f"{task_id} 的扣点记录；不得用其他技能的积分代替。"
+        )
+        return
+    promise = points_per_cny()
+    cny = report["net"] / promise
+    print(
+        "COST_REPORT:"
+        f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+        f"endpoint={endpoint_name} task_id={task_id} "
+        f"charged={format_number(report['charged'])} "
+        f"refunded={format_number(report['refunded'])} "
+        f"net={format_number(report['net'])} "
+        f"CNY={format_number(cny)}"
+    )
+    print(
+        f"实际消耗：digitalengine-api（API Router）{endpoint_name} 任务 {task_id} "
+        f"净消耗 {format_number(report['net'])} 积分，约 ¥{format_number(cny)}"
+        f"（已扣 {format_number(report['charged'])}，"
+        f"已退 {format_number(report['refunded'])}；"
+        f"按 {format_number(promise, 0)} 积分 = 1 元）"
+    )
+
+
+def usage_history_estimate(channel: str, path: str) -> dict | None:
+    page = fetch_usage(channel=channel, limit=100)
+    samples: list[Decimal] = []
+    for item in page.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("path") != path:
+            continue
+        if str(item.get("method") or "POST").upper() != "POST":
+            continue
+        if item.get("status_code") not in (None, 200):
+            continue
+        charged = decimal_value(item.get("charged")) or Decimal(0)
+        refunded = decimal_value(item.get("refunded")) or Decimal(0)
+        net = max(Decimal(0), charged - refunded)
+        if charged > 0:
+            samples.append(net)
+    if not samples:
+        return None
+    samples = samples[-20:]
+    samples.sort()
+    middle = len(samples) // 2
+    points = (
+        samples[middle]
+        if len(samples) % 2
+        else (samples[middle - 1] + samples[middle]) / Decimal(2)
+    )
+    promise = points_per_cny()
+    return {
+        "points": points,
+        "cny": points / promise,
+        "samples": len(samples),
+    }
+
+
+def print_historical_estimate(channel: str, path: str) -> dict | None:
+    estimate = usage_history_estimate(channel, path)
+    if estimate is None:
+        print(
+            "COST_ESTIMATE:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"channel={channel} path={path} status=unavailable"
+        )
+        print(
+            f"预计消耗：digitalengine-api（API Router / {channel}）暂无同端点历史记录，"
+            "无法可靠预估；不得用其他技能的积分代替。"
+        )
+        return None
+    print(
+        "COST_ESTIMATE:"
+        f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+        f"channel={channel} path={path} source=recent_usage "
+        f"samples={estimate['samples']} "
+        f"points={format_number(estimate['points'])} "
+        f"CNY={format_number(estimate['cny'])}"
+    )
+    print(
+        f"预计消耗：digitalengine-api（API Router / {channel}）"
+        f"按近期同端点任务中位数约 {format_number(estimate['points'])} 积分，"
+        f"约 ¥{format_number(estimate['cny'])}"
+        f"（不是固定报价；按 {format_number(points_per_cny(), 0)} 积分 = 1 元）"
+    )
+    return estimate
+
+
+def print_generic_task_cost(channel: str, path: str, task_id: str) -> None:
+    report = usage_for_task(task_id, path, channel=channel)
+    if report is None:
+        print(
+            "COST_REPORT:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"channel={channel} path={path} task_id={task_id} status=unavailable"
+        )
+        print(
+            f"实际消耗：digitalengine-api（API Router / {channel}）暂未从 "
+            f"/me/usage 取到任务 {task_id} 的扣点记录。"
+        )
+        return
+    promise = points_per_cny()
+    cny = report["net"] / promise
+    print(
+        "COST_REPORT:"
+        f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+        f"channel={channel} path={path} task_id={task_id} "
+        f"charged={format_number(report['charged'])} "
+        f"refunded={format_number(report['refunded'])} "
+        f"net={format_number(report['net'])} "
+        f"CNY={format_number(cny)}"
+    )
+    print(
+        f"实际消耗：digitalengine-api（API Router / {channel}）任务 {task_id} "
+        f"净消耗 {format_number(report['net'])} 积分，约 ¥{format_number(cny)}"
+        f"（已扣 {format_number(report['charged'])}，"
+        f"已退 {format_number(report['refunded'])}；"
+        f"按 {format_number(promise, 0)} 积分 = 1 元）"
+    )
+
+
+def latest_usage_id(channel: str, path: str) -> int:
+    page = fetch_usage(channel=channel, limit=50)
+    ids: list[int] = []
+    for item in page.get("items") or []:
+        if not isinstance(item, dict) or item.get("path") != path:
+            continue
+        try:
+            ids.append(int(item.get("id")))
+        except (TypeError, ValueError):
+            continue
+    return max(ids) if ids else 0
+
+
+def usage_after_id(
+    channel: str, path: str, before_id: int, attempts: int = 2
+) -> dict | None:
+    for attempt in range(max(1, attempts)):
+        page = fetch_usage(channel=channel, limit=50)
+        matched: list[dict] = []
+        for item in page.get("items") or []:
+            if not isinstance(item, dict) or item.get("path") != path:
+                continue
+            if str(item.get("method") or "POST").upper() != "POST":
+                continue
+            try:
+                item_id = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            if item_id > before_id:
+                matched.append(item)
+        if matched:
+            charged = sum(
+                (decimal_value(item.get("charged")) or Decimal(0) for item in matched),
+                Decimal(0),
+            )
+            refunded = sum(
+                (decimal_value(item.get("refunded")) or Decimal(0) for item in matched),
+                Decimal(0),
+            )
+            return {
+                "charged": charged,
+                "refunded": refunded,
+                "net": max(Decimal(0), charged - refunded),
+            }
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    return None
+
+
+def print_latest_usage_cost(channel: str, path: str, before_id: int) -> None:
+    report = usage_after_id(channel, path, before_id)
+    if report is None:
+        print(
+            "COST_REPORT:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"channel={channel} path={path} status=unavailable"
+        )
+        print(
+            f"实际消耗：digitalengine-api（API Router / {channel}）暂未从 /me/usage "
+            "取到本次调用的扣点记录，请稍后用 `usage --channel ...` 查询。"
+        )
+        return
+    promise = points_per_cny()
+    cny = report["net"] / promise
+    print(
+        "COST_REPORT:"
+        f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+        f"channel={channel} path={path} "
+        f"charged={format_number(report['charged'])} "
+        f"refunded={format_number(report['refunded'])} "
+        f"net={format_number(report['net'])} "
+        f"CNY={format_number(cny)}"
+    )
+    print(
+        f"实际消耗：digitalengine-api（API Router / {channel}）"
+        f"净消耗 {format_number(report['net'])} 积分，约 ¥{format_number(cny)}"
+        f"（已扣 {format_number(report['charged'])}，"
+        f"已退 {format_number(report['refunded'])}；"
+        f"按 {format_number(promise, 0)} 积分 = 1 元）"
+    )
+
+
+# ---------------------------------------------------------------------------
 # /me, /me/usage, /models
 # ---------------------------------------------------------------------------
 
@@ -214,21 +640,120 @@ def cmd_models(args: argparse.Namespace) -> None:
 # RunningHub
 # ---------------------------------------------------------------------------
 
+def runninghub_config() -> dict:
+    return load_capabilities()["runninghub"]
+
+
 def runninghub_endpoints() -> list[dict]:
-    return load_capabilities()["runninghub"]["endpoints"]
+    return runninghub_config()["endpoints"]
+
+
+def _endpoint_by_exact_name(name: str) -> dict | None:
+    endpoint = name.lstrip("/")
+    return next((item for item in runninghub_endpoints() if item["endpoint"] == endpoint), None)
+
+
+def runninghub_low_price_families() -> dict:
+    policy = runninghub_config().get("low_price_policy") or {}
+    if not policy.get("enabled"):
+        return {}
+    return policy.get("families") or {}
+
+
+def runninghub_family_for(endpoint: str) -> tuple[str, dict] | None:
+    name = endpoint.lstrip("/")
+    for key, family in runninghub_low_price_families().items():
+        if name in (family.get("preferred"), family.get("stable")):
+            return key, family
+    return None
+
+
+def runninghub_allowed_static() -> set[str]:
+    return {
+        str(item).lstrip("/")
+        for item in (runninghub_config().get("allowed_endpoints") or [])
+    }
+
+
+def runninghub_allowed_live() -> set[str]:
+    probed = allowlist_from_403("/runninghub/__probe_allowed__")
+    if probed:
+        return {item.lstrip("/") for item in probed}
+    return runninghub_allowed_static()
 
 
 def runninghub_policy(endpoint: str) -> dict:
-    return load_capabilities()["runninghub"]["policy"].get(endpoint, {})
+    config = runninghub_config()
+    policies = config["policy"]
+    name = endpoint.lstrip("/")
+    if name in policies:
+        return policies[name]
+    family = runninghub_family_for(name)
+    if family:
+        return policies.get(family[1]["stable"], {})
+    return {}
 
 
 def find_runninghub_endpoint(name: str) -> dict:
     endpoint = name.lstrip("/")
-    for item in runninghub_endpoints():
-        if item["endpoint"] == endpoint:
-            return item
+    exact = _endpoint_by_exact_name(endpoint)
+    if exact:
+        return exact
+    family_entry = runninghub_family_for(endpoint)
+    if family_entry:
+        _, family = family_entry
+        stable = _endpoint_by_exact_name(family["stable"])
+        if stable:
+            candidate = json.loads(json.dumps(stable))
+            candidate["endpoint"] = endpoint
+            candidate["name_cn"] = family.get("label", stable.get("name_cn", endpoint)) + "（低价渠道版）"
+            candidate["name_en"] = endpoint
+            candidate["tags"] = ["low-price"]
+            return candidate
     fail(f"RunningHub 未开放端点：{name}")
     raise AssertionError
+
+
+def runninghub_route_candidates(requested: str, allowed: set[str]) -> tuple[list[str], dict]:
+    name = requested.lstrip("/")
+    family_entry = runninghub_family_for(name)
+    if family_entry:
+        family_key, family = family_entry
+        preferred = family["preferred"]
+        stable = family["stable"]
+        if preferred in allowed:
+            candidates = [preferred]
+            if stable in allowed and stable != preferred:
+                candidates.append(stable)
+            return candidates, {
+                "family": family_key,
+                "strategy": "prefer_low_price_then_stable",
+                "preferred": preferred,
+                "stable": stable,
+                "selected": preferred,
+                "reason": "preferred_low_price",
+            }
+        if stable in allowed:
+            return [stable], {
+                "family": family_key,
+                "strategy": "prefer_low_price_then_stable",
+                "preferred": preferred,
+                "stable": stable,
+                "selected": stable,
+                "reason": "low_price_endpoint_not_allowed",
+            }
+    if name in allowed:
+        return [name], {"strategy": "direct", "selected": name}
+    allowed_sorted = sorted("/" + item for item in allowed)
+    fail(
+        f"RunningHub 端点未放行：{name}；当前允许："
+        + (", ".join(allowed_sorted) if allowed_sorted else "无")
+    )
+    raise AssertionError
+
+
+def _endpoint_for_api(endpoint: str) -> str:
+    return endpoint.lstrip("/")
 
 
 def _bind_runninghub_policy(endpoint: dict) -> dict:
@@ -317,7 +842,14 @@ def runninghub_upload(file_path: str) -> str:
         with urllib.request.urlopen(req, timeout=120) as resp:
             result = parse_response(resp.read())
     except urllib.error.HTTPError as exc:
-        raise ApiError(exc.code, parse_response(exc.read())) from exc
+        body = parse_response(exc.read())
+        if exc.code == 400 and "valid JSON" in str(body):
+            fail(
+                "统一网关当前不接受 /runninghub/media/upload/binary 的 multipart 上传"
+                "（HTTP 400: request body must be valid JSON）。"
+                "请改用公开 HTTPS URL；5MB 以内的图片可直接传本地文件，脚本会转 data URI。"
+            )
+        raise ApiError(exc.code, body) from exc
     if not isinstance(result, dict) or result.get("code") not in (0, None):
         fail(f"上传失败：{describe_error(result)}")
     data = result.get("data") or {}
@@ -357,7 +889,7 @@ def runninghub_payload(endpoint: dict, args: argparse.Namespace) -> dict:
     if args.image:
         multi = next((p for p in image_params if p.get("multiple")), None)
         if multi:
-            payload[multi["key"]] = [runninghub_media(x, True) for x in args.image]
+            payload[multi["key"]] = [runninghub_media(x) for x in args.image]
         else:
             for param, value in zip(image_params, args.image):
                 payload[param["key"]] = runninghub_media(value, param["key"] in ("firstFrameUrl", "lastFrameUrl"))
@@ -388,78 +920,261 @@ def runninghub_payload(endpoint: dict, args: argparse.Namespace) -> dict:
 def runninghub_poll(task_id: str, interval: int = POLL_INTERVAL, timeout: int = 1800) -> dict:
     started = time.monotonic()
     while time.monotonic() - started < timeout:
-        result = request_or_exit("POST", "/runninghub/query", {"taskId": task_id})
+        try:
+            result = request_json("POST", "/runninghub/query", {"taskId": task_id})
+        except (ApiError, urllib.error.URLError) as exc:
+            raise RunningHubTaskError(
+                f"RunningHub 查询失败：{_runninghub_error_text(exc)}", task_id
+            ) from exc
         if not isinstance(result, dict):
-            fail("RunningHub 查询返回格式异常")
+            raise RunningHubTaskError("RunningHub 查询返回格式异常", task_id, result)
         status = str(result.get("status") or "").upper()
         if status == "SUCCESS":
             return result
         if status == "FAILED":
-            fail(
+            raise RunningHubTaskError(
                 f"RunningHub 任务失败：{result.get('errorCode', '')} "
-                f"{result.get('errorMessage', '')}".strip()
+                f"{result.get('errorMessage', '')}".strip(),
+                task_id,
+                result,
             )
         time.sleep(interval)
-    fail(f"RunningHub 任务轮询超时：{task_id}")
-    raise AssertionError
+    raise RunningHubTaskError(f"RunningHub 任务轮询超时：{task_id}", task_id)
 
 
-def _result_url_and_ext(result: dict, output_type: str) -> tuple[str | None, str]:
+def _runninghub_submit_and_wait(
+    endpoint: str, payload: dict, poll_interval: int
+) -> tuple[str, dict]:
+    response = request_json("POST", "/runninghub/" + endpoint, payload)
+    if not isinstance(response, dict):
+        raise RunningHubTaskError("RunningHub 提交返回格式异常", None, response)
+    task_id = response.get("taskId")
+    if not task_id:
+        raise RunningHubTaskError(
+            f"RunningHub 未返回 taskId：{describe_error(response)}", None, response
+        )
+    task_id = str(task_id)
+    if response.get("status") == "SUCCESS" and response.get("results"):
+        return task_id, response
+    return task_id, runninghub_poll(task_id, poll_interval)
+
+
+def _runninghub_can_fallback(error: Exception) -> bool:
+    if isinstance(error, RunningHubTaskError):
+        return True
+    if isinstance(error, ApiError):
+        return error.status not in (401, 402)
+    if isinstance(error, urllib.error.URLError):
+        return True
+    return False
+
+
+def _one_line(value: object) -> str:
+    return " ".join(str(value).split())
+
+
+def _runninghub_error_text(error: Exception) -> str:
+    if isinstance(error, ApiError):
+        return f"HTTP {error.status}: {describe_error(error.body)}"
+    if isinstance(error, RunningHubTaskError):
+        return str(error)
+    if isinstance(error, urllib.error.URLError):
+        return f"网络请求失败：{error.reason}"
+    return str(error)
+
+
+def _result_files(result: dict, output_type: str) -> list[tuple[str, str, dict]]:
     results = result.get("results") or []
     if not isinstance(results, list) or not results:
-        return None, "bin"
-    item = results[0] if isinstance(results[0], dict) else {}
-    url = item.get("url") or item.get("outputUrl")
-    ext = str(item.get("outputType") or "").strip().lstrip(".")
-    if not ext:
-        ext = {"image": "png", "video": "mp4", "audio": "mp3", "3d": "glb"}.get(output_type, "bin")
-    return url, ext
+        return []
+    files = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url") or item.get("outputUrl")
+        if not url:
+            continue
+        ext = str(item.get("outputType") or "").strip().lstrip(".")
+        if not ext:
+            ext = {"image": "png", "video": "mp4", "audio": "mp3", "3d": "glb"}.get(
+                output_type, "bin"
+            )
+        files.append((str(url), ext, item))
+    return files
 
 
 def cmd_runninghub_list(_: argparse.Namespace) -> None:
-    data = load_capabilities()["runninghub"]
+    data = runninghub_config()
+    allowed = runninghub_allowed_static()
     for endpoint in data["endpoints"]:
         policy = data["policy"].get(endpoint["endpoint"], {})
         print(f"{endpoint['endpoint']:58} {endpoint.get('task',''):24} {endpoint.get('name_cn','')}")
         if policy:
             print("  policy:", json.dumps(policy, ensure_ascii=False))
+    families = runninghub_low_price_families()
+    if families:
+        print("\n低价优先路由（优先低价版，失败自动回退官方稳定版）：")
+        for family in families.values():
+            preferred = family["preferred"]
+            stable = family["stable"]
+            print(
+                f"  {family.get('label', family.get('stable'))}: "
+                f"{preferred} -> {stable} "
+                f"(preferred_allowed={'yes' if preferred in allowed else 'no'})"
+            )
 
 
 def cmd_runninghub_info(args: argparse.Namespace) -> None:
     endpoint = find_runninghub_endpoint(args.endpoint)
-    print(json_text({**endpoint, "policy": runninghub_policy(endpoint["endpoint"])}))
+    family_entry = runninghub_family_for(endpoint["endpoint"])
+    family = None
+    if family_entry:
+        family_key, family_data = family_entry
+        family = {
+            "key": family_key,
+            **family_data,
+            "preferred_allowed_in_catalog": family_data["preferred"]
+            in runninghub_allowed_static(),
+        }
+    billing = (
+        runninghub_config().get("billing", {}).get("estimates", {}).get(endpoint["endpoint"])
+    )
+    print(
+        json_text(
+            {
+                **endpoint,
+                "policy": runninghub_policy(endpoint["endpoint"]),
+                "low_price_family": family,
+                "billing_estimate": billing,
+            }
+        )
+    )
 
 
 def cmd_runninghub_run(args: argparse.Namespace) -> None:
-    endpoint = find_runninghub_endpoint(args.endpoint)
-    payload = runninghub_payload(endpoint, args)
-    response = request_or_exit("POST", "/runninghub/" + endpoint["endpoint"], payload)
-    if not isinstance(response, dict):
-        fail("RunningHub 提交返回格式异常")
-    task_id = response.get("taskId")
-    if not task_id:
-        fail(f"RunningHub 未返回 taskId：{describe_error(response)}")
-    result = response
-    if not (response.get("status") == "SUCCESS" and response.get("results")):
-        result = runninghub_poll(str(task_id), args.poll_interval)
-    results = result.get("results") or []
-    url, ext = _result_url_and_ext(result, endpoint.get("output_type") or "")
-    if url:
-        path = output_path(args.output, f"runninghub-{task_id}", f".{ext}")
-        saved = download(str(url), path)
-        print(f"OUTPUT_FILE:{saved}")
-    else:
-        item = results[0] if isinstance(results, list) and results else {}
-        text = item.get("text") or item.get("content") or item.get("output")
-        if text:
-            print(text)
+    allowed = runninghub_allowed_live()
+    candidates, route = runninghub_route_candidates(args.endpoint, allowed)
+    if route.get("strategy") == "prefer_low_price_then_stable":
+        print(
+            "ROUTE_POLICY:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"family={route.get('family')} "
+            f"preferred={route.get('preferred')} "
+            f"stable={route.get('stable')} "
+            f"selected={route.get('selected')} "
+            f"reason={route.get('reason')}"
+        )
+        if route.get("reason") == "low_price_endpoint_not_allowed":
+            print(
+                f"路由说明：低价版 {route.get('preferred')} 当前未被网关放行，"
+                f"本次直接使用官方稳定版 {route.get('stable')}。"
+            )
         else:
-            print(json_text(result))
-    usage = result.get("usage") or {}
-    if isinstance(usage, dict):
-        cost = usage.get("consumeMoney") or usage.get("thirdPartyConsumeMoney")
-        if cost is not None:
-            print(f"COST:¥{cost}")
+            print(
+                f"路由说明：本次优先使用低价版 {route.get('preferred')}；"
+                f"如失败将自动回退官方稳定版 {route.get('stable')}。"
+            )
+    else:
+        print(
+            "ROUTE_POLICY:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+            f"selected={route.get('selected')} reason=direct"
+        )
+
+    if args.estimate_only:
+        estimate_args = argparse.Namespace(**vars(args))
+        estimate_args.image = []
+        estimate_args.video = []
+        estimate_args.audio = []
+        endpoint_def = find_runninghub_endpoint(candidates[0])
+        estimate_payload = runninghub_payload(endpoint_def, estimate_args)
+        print_runninghub_estimate(candidates[0], estimate_payload)
+        return
+
+    failed_attempts: list[tuple[str, str, str]] = []
+    for index, candidate in enumerate(candidates):
+        endpoint = find_runninghub_endpoint(candidate)
+        payload = runninghub_payload(endpoint, args)
+        print_runninghub_estimate(candidate, payload)
+        task_id: str | None = None
+        try:
+            task_id, result = _runninghub_submit_and_wait(
+                candidate, payload, args.poll_interval
+            )
+        except (ApiError, RunningHubTaskError, urllib.error.URLError) as exc:
+            reason = _runninghub_error_text(exc)
+            if task_id is None and isinstance(exc, RunningHubTaskError):
+                task_id = exc.task_id
+            if task_id:
+                failed_attempts.append((task_id, candidate, reason))
+            if index + 1 < len(candidates) and _runninghub_can_fallback(exc):
+                print(
+                    "FALLBACK:"
+                    f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} "
+                    f"from={candidate} to={candidates[index + 1]} "
+                    f"reason={_one_line(reason)}"
+                )
+                continue
+            for failed_task, failed_endpoint, failed_reason in failed_attempts:
+                print(
+                    f"FAILED_ATTEMPT:endpoint={failed_endpoint} "
+                    f"task_id={failed_task} reason={_one_line(failed_reason)}"
+                )
+                print_runninghub_task_cost(failed_task, failed_endpoint)
+            if isinstance(exc, ApiError):
+                report_api_error(exc)
+            if isinstance(exc, RunningHubTaskError):
+                fail(str(exc))
+            fail(f"网络请求失败：{exc.reason}")
+
+        if not task_id:
+            fail("RunningHub 未返回 taskId")
+        print(f"ENDPOINT_USED:{candidate}")
+        print(f"TASK_ID:{task_id}")
+        for failed_task, failed_endpoint, failed_reason in failed_attempts:
+            print(
+                f"FAILED_ATTEMPT:endpoint={failed_endpoint} "
+                f"task_id={failed_task} reason={_one_line(failed_reason)}"
+            )
+            print_runninghub_task_cost(failed_task, failed_endpoint)
+
+        results = result.get("results") or []
+        files = _result_files(result, endpoint.get("output_type") or "")
+        if files:
+            for file_index, (url, ext, _) in enumerate(files, 1):
+                if len(files) == 1:
+                    path = output_path(args.output, f"runninghub-{task_id}", f".{ext}")
+                    if args.output and ext:
+                        path = str(Path(path).with_suffix(f".{ext}"))
+                elif args.output:
+                    base = Path(args.output)
+                    path = str(
+                        base.with_name(f"{base.stem}_{file_index}").with_suffix(f".{ext}")
+                    )
+                else:
+                    path = str(
+                        Path(DEFAULT_OUTPUT_DIR)
+                        / f"runninghub-{task_id}_{file_index}.{ext}"
+                    )
+                saved = download(url, path)
+                print(f"OUTPUT_FILE:{saved}")
+        else:
+            item = results[0] if isinstance(results, list) and results else {}
+            text = item.get("text") or item.get("content") or item.get("output")
+            if text:
+                print(text)
+            else:
+                print(json_text(result))
+        usage = result.get("usage") or {}
+        if isinstance(usage, dict) and usage.get("thirdPartyConsumeMoney") is not None:
+            print(
+                "UPSTREAM_THIRD_PARTY_COST:"
+                f"{usage.get('thirdPartyConsumeMoney')} "
+                "(上游字段，非数字引擎 API Router 积分/人民币口径)"
+            )
+        print_runninghub_task_cost(task_id, candidate)
+        return
+    fail("RunningHub 未执行任何可用端点")
 
 
 def cmd_runninghub_query(args: argparse.Namespace) -> None:
@@ -625,7 +1340,10 @@ def seedance_create(args: argparse.Namespace) -> None:
         payload["callback_url"] = args.callback_url
     if args.omni_reference_task_type:
         payload["omni_reference_task_type"] = args.omni_reference_task_type
-    result = request_or_exit("POST", "/seedance/api/v3/contents/generations/tasks", payload)
+    seedance_path = "/seedance/api/v3/contents/generations/tasks"
+    if not args.json:
+        print_historical_estimate("seedance", seedance_path)
+    result = request_or_exit("POST", seedance_path, payload)
     if args.json:
         print(json_text(result))
         return
@@ -641,10 +1359,19 @@ def seedance_create(args: argparse.Namespace) -> None:
         fail(f"Seedance 未返回任务 ID：{describe_error(result)}")
     print(f"TASK_ID:{task_id}")
     if not args.wait:
+        print(
+            "COST_REPORT:"
+            f"skill={SKILL_SCOPE} platform={PLATFORM_SCOPE} channel=seedance "
+            f"path={seedance_path} task_id={task_id} status=pending"
+        )
+        print(
+            "实际消耗：digitalengine-api（API Router / seedance）任务尚未完成，"
+            "完成后再按 /me/usage 查询实扣积分。"
+        )
         return
     started = time.monotonic()
     while time.monotonic() - started < 1800:
-        current = request_or_exit("GET", f"/seedance/api/v3/contents/generations/tasks/{task_id}")
+        current = request_or_exit("GET", f"{seedance_path}/{task_id}")
         if not isinstance(current, dict):
             fail("Seedance 查询返回格式异常")
         status = str(current.get("status") or "").lower()
@@ -654,8 +1381,10 @@ def seedance_create(args: argparse.Namespace) -> None:
                 fail(f"Seedance 任务成功但没有 video_url：{describe_error(current)}")
             path = output_path(args.output, f"seedance-{task_id}", ".mp4")
             print(f"OUTPUT_FILE:{download(url, path)}")
+            print_generic_task_cost("seedance", seedance_path, str(task_id))
             return
         if status in ("failed", "cancelled", "expired", "canceled"):
+            print_generic_task_cost("seedance", seedance_path, str(task_id))
             fail(f"Seedance 任务失败：{describe_error(current)}")
         time.sleep(args.poll_interval)
     fail(f"Seedance 任务轮询超时：{task_id}")
@@ -764,7 +1493,12 @@ def mimo_tts(args: argparse.Namespace) -> None:
     else:
         fail(f"不支持的 MiMo TTS 模型：{args.model}")
     payload = {"model": args.model, "messages": messages, "audio": audio, "stream": False}
-    result = request_or_exit("POST", "/mimo/chat/completions", payload, timeout=180)
+    mimo_path = "/mimo/chat/completions"
+    before_id = 0
+    if not args.json:
+        before_id = latest_usage_id("mimo", mimo_path)
+        print_historical_estimate("mimo", mimo_path)
+    result = request_or_exit("POST", mimo_path, payload, timeout=180)
     if args.json:
         print(json_text(result))
         return
@@ -776,6 +1510,7 @@ def mimo_tts(args: argparse.Namespace) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_bytes(base64.b64decode(data))
     print(f"OUTPUT_FILE:{Path(path).resolve()}")
+    print_latest_usage_cost("mimo", mimo_path, before_id)
 
 
 def mimo_asr(args: argparse.Namespace) -> None:
@@ -856,6 +1591,9 @@ def seed_audio_tts(args: argparse.Namespace) -> None:
     base = BASE_URL + "/seed-audio/api/v3/tts"
     path = output_path(args.output, "seed-audio", f".{args.format}")
     if len(args.text) <= 150:
+        api_path = "/seed-audio/api/v3/tts/unidirectional"
+        before_id = latest_usage_id("seed-audio", api_path)
+        print_historical_estimate("seed-audio", api_path)
         req = urllib.request.Request(
             base + "/unidirectional",
             data=json.dumps(payload, ensure_ascii=False).encode(),
@@ -881,13 +1619,17 @@ def seed_audio_tts(args: argparse.Namespace) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_bytes(b"".join(chunks))
         print(f"OUTPUT_FILE:{Path(path).resolve()}")
+        print_latest_usage_cost("seed-audio", api_path, before_id)
         return
-    submit = request_json("POST", "/seed-audio/api/v3/tts/submit", payload, auth=False, headers=seed_audio_headers())
+    submit_path = "/seed-audio/api/v3/tts/submit"
+    print_historical_estimate("seed-audio", submit_path)
+    submit = request_json("POST", submit_path, payload, auth=False, headers=seed_audio_headers())
     if not isinstance(submit, dict) or submit.get("code") != 20000000:
         fail(f"Seed-Audio 提交失败：{describe_error(submit)}")
     task_id = (submit.get("data") or {}).get("task_id")
     if not task_id:
         fail(f"Seed-Audio 未返回 task_id：{describe_error(submit)}")
+    print(f"TASK_ID:{task_id}")
     started = time.monotonic()
     while time.monotonic() - started < 900:
         query = request_json(
@@ -906,8 +1648,10 @@ def seed_audio_tts(args: argparse.Namespace) -> None:
             if not audio_url:
                 fail("Seed-Audio 成功但没有 audio_url")
             print(f"OUTPUT_FILE:{download(audio_url, path)}")
+            print_generic_task_cost("seed-audio", submit_path, str(task_id))
             return
         if status == 3:
+            print_generic_task_cost("seed-audio", submit_path, str(task_id))
             fail(f"Seed-Audio 任务失败：{describe_error(data)}")
         time.sleep(10)
     fail(f"Seed-Audio 查询超时：{task_id}")
@@ -928,6 +1672,9 @@ def cosyvoice_customization(action: str, **fields) -> dict:
 
 
 def cosyvoice_clone(args: argparse.Namespace) -> None:
+    api_path = "/cosyvoice/api/v1/services/audio/tts/customization"
+    before_id = latest_usage_id("cosyvoice", api_path)
+    print_historical_estimate("cosyvoice", api_path)
     result = cosyvoice_customization(
         "create_voice",
         target_model=args.target_model,
@@ -935,6 +1682,7 @@ def cosyvoice_clone(args: argparse.Namespace) -> None:
         url=args.audio_url,
     )
     print(json_text(result))
+    print_latest_usage_cost("cosyvoice", api_path, before_id)
 
 
 def cosyvoice_voices(args: argparse.Namespace) -> None:
@@ -957,8 +1705,11 @@ def cosyvoice_tts(args: argparse.Namespace) -> None:
     if args.rate != 1.0:
         input_data["rate"] = args.rate
     payload = {"model": args.model, "input": input_data}
+    api_path = "/cosyvoice/api/v1/services/audio/tts/SpeechSynthesizer"
+    before_id = latest_usage_id("cosyvoice", api_path)
+    print_historical_estimate("cosyvoice", api_path)
     req = urllib.request.Request(
-        BASE_URL + "/cosyvoice/api/v1/services/audio/tts/SpeechSynthesizer",
+        BASE_URL + api_path,
         data=json.dumps(payload, ensure_ascii=False).encode(),
         headers={
             "Authorization": f"Bearer {api_key()}",
@@ -999,6 +1750,7 @@ def cosyvoice_tts(args: argparse.Namespace) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_bytes(bytes(audio))
     print(f"OUTPUT_FILE:{Path(path).resolve()}")
+    print_latest_usage_cost("cosyvoice", api_path, before_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1011,7 +1763,12 @@ def yidev_submit(args: argparse.Namespace) -> None:
         "video_url": args.video_url,
         "audio_url": args.audio_url,
     }
-    print(json_text(request_or_exit("POST", "/yidev/app/human/human/Musetalk/direct", payload)))
+    api_path = "/yidev/app/human/human/Musetalk/direct"
+    before_id = latest_usage_id("yidev", api_path)
+    print_historical_estimate("yidev", api_path)
+    result = request_or_exit("POST", api_path, payload)
+    print(json_text(result))
+    print_latest_usage_cost("yidev", api_path, before_id)
 
 
 def yidev_query(args: argparse.Namespace) -> None:
@@ -1178,7 +1935,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=seedance_models)
 
     # RunningHub
-    p_rh = sub.add_parser("runninghub", help="RunningHub 11 个放行端点")
+    p_rh = sub.add_parser("runninghub", help="RunningHub 14 个放行端点")
     rh = p_rh.add_subparsers(dest="subcommand", required=True)
     rh.add_parser("list").set_defaults(func=cmd_runninghub_list)
     p = rh.add_parser("info")
@@ -1193,6 +1950,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--param", action="append")
     p.add_argument("--poll-interval", type=int, default=POLL_INTERVAL)
     p.add_argument("--output", "-o")
+    p.add_argument(
+        "--estimate-only",
+        action="store_true",
+        help="只输出数字引擎 API Router 的预计积分与人民币，不提交生成任务",
+    )
     p.set_defaults(func=cmd_runninghub_run)
     p = rh.add_parser("query")
     p.add_argument("--task-id", required=True)

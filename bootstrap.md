@@ -1,8 +1,8 @@
 ---
 spec: digitalengine.bootstrap/v1
 catalog: digitalengine_skills_hub
-version: 2026-12-22
-updated_at: 2026-12-22
+version: 2026-12-30
+updated_at: 2026-12-30
 github: https://github.com/lollipoyy/digitalengine_skills_hub
 gitee: https://gitee.com/lollipoy/digitalengine_skills_hub
 ---
@@ -81,14 +81,14 @@ digitalengine_skills_hub/
 
 Agent 必须解析下面这个带 `digitalengine-bootstrap` 标记的 JSON 块。Markdown 说明用于解释规则，JSON 块用于精确获取条目、路径、依赖和 key 需求。
 
-当前已发布 1 个技能条目；下面的字段定义和示例仍是格式规范。
+当前已发布 2 个技能条目；下面的字段定义和示例仍是格式规范。
 
 ```json digitalengine-bootstrap
 {
   "schema": "digitalengine.bootstrap/v1",
   "catalog": "digitalengine_skills_hub",
-  "version": "2026-12-22",
-  "updated_at": "2026-12-22",
+  "version": "2026-12-30",
+  "updated_at": "2026-12-30",
   "sources": {
     "github": "https://github.com/lollipoyy/digitalengine_skills_hub",
     "gitee": "https://gitee.com/lollipoy/digitalengine_skills_hub"
@@ -102,12 +102,12 @@ Agent 必须解析下面这个带 `digitalengine-bootstrap` 标记的 JSON 块�
       "id": "digitalengine-api",
       "kind": "skill",
       "name": "数字引擎统一 API",
-      "description": "通过数字引擎统一 API 网关调用 DeepSeek、Firecrawl、Seedance、RunningHub、RunningHub LLM、MiMo、Seed-Audio、CosyVoice、Yidev MuseTalk 和 TikHub。",
-      "version": "1.0.0",
+      "description": "通过数字引擎统一 API 网关（API Router）调用 DeepSeek、Firecrawl、Seedance、RunningHub、RunningHub LLM、MiMo、Seed-Audio、CosyVoice、Yidev MuseTalk 和 TikHub；支持积分预估与实扣报告、RunningHub 低价版优先与稳定版回退。",
+      "version": "1.1.0",
       "path": "skills/digitalengine-api",
       "ref": "main",
       "entry": "SKILL.md",
-      "digest": "sha256:9f4d653e0ce9af9196a8108bf5c8388e33a9be2dacf255f4b05b13518ff2d320",
+      "digest": "sha256:5763b840a176b8230e92b2cacefeda5746fbeb96f8d54e782bf911f13812808f",
       "requires": [],
       "host": [
         "skill"
@@ -124,6 +124,35 @@ Agent 必须解析下面这个带 `digitalengine-bootstrap` 标记的 JSON 块�
           "binding": {
             "type": "env",
             "name": "DIGITALENGINE_API_KEY"
+          }
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-video",
+      "kind": "skill",
+      "name": "MiniMax H3 视频生成（独立技能）",
+      "description": "独立调用 MiniMax H3 视频生成 V2 六个接口：文生视频、图生/首尾帧视频、多模态参考、任务查询/列表/取消、H3-Context-IR 与再生成。当前配置走 metaso 独立网关，不与 digitalengine-api / API Router 共用积分。",
+      "version": "1.0.0",
+      "path": "skills/minimax-h3-video",
+      "ref": "main",
+      "entry": "SKILL.md",
+      "digest": "sha256:04d79a88e2e2325657d9e657a4f23401b1898381a7d5038a2ce4c697d85bd27d",
+      "requires": [],
+      "host": [
+        "skill"
+      ],
+      "credentials": [
+        {
+          "id": "api_key",
+          "label": "MiniMax H3 独立平台 API Key",
+          "description": "当前 config.json 使用的 metaso 独立网关 key；不可填数字引擎 API Router key。如修改 base_url，按对应平台提供。该 key 与本技能独立存储，即使与 digitalengine-api 的 key 值相同也不合并。",
+          "required": true,
+          "kind": "static",
+          "storage": "skill:minimax-h3-video:api_key",
+          "binding": {
+            "type": "env",
+            "name": "MINIMAX_API_KEY"
           }
         }
       ]
@@ -294,7 +323,8 @@ Agent 必须解析下面这个带 `digitalengine-bootstrap` 标记的 JSON 块�
 
 | kind | id | 名称 | 版本 | 路径 | 所需 key |
 |---|---|---|---|---|---|
-| skill | `digitalengine-api` | 数字引擎统一 API | 1.0.0 | `skills/digitalengine-api` | `skill:digitalengine-api:api_key` |
+| skill | `digitalengine-api` | 数字引擎统一 API | 1.1.0 | `skills/digitalengine-api` | `skill:digitalengine-api:api_key` |
+| skill | `minimax-h3-video` | MiniMax H3 视频生成（独立技能） | 1.0.0 | `skills/minimax-h3-video` | `skill:minimax-h3-video:api_key` |
 
 ---
 
@@ -492,4 +522,4 @@ GitHub 是正本，Gitee 通过仓库镜像自动同步，不做双向同步。
 4. 确认仓库中没有 key、token、密码、真实凭据或私有地址；
 5. 同步到 Gitee 镜像后，分别从两个源验证 `bootstrap.md` 和条目 digest。
 
-当前状态：目录框架已建立，`entries` 为空，等待发布第一个 Skill / MCP / Plugin。
+当前状态：已发布 2 个 Skill（`digitalengine-api`、`minimax-h3-video`）；MCP 和 Plugin 条目待后续发布。

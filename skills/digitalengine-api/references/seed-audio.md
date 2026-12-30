@@ -19,3 +19,5 @@ python3 {baseDir}/scripts/digitalengine.py seed-audio tts \
 - `X-Api-Request-Id: <uuid>`
 
 参数：`req_params.text`、`req_params.speaker`、`audio_params.format`、`audio_params.sample_rate`、`audio_params.speech_rate`、`post_process.context_texts`。
+
+计费归属：`digitalengine-api`（API Router），20 积分 = 1 元；脚本会自动输出 `COST_ESTIMATE` / `COST_REPORT`（按 `/me/usage`），向用户报告时必须明确标注 API Router，不得与 `minimax-h3-video` 独立技能积分混用。
